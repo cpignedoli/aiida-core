@@ -217,6 +217,14 @@ class BaseRestartWorkChain(WorkChain):
         self.ctx.unhandled_failure = False
         self.ctx.is_finished = False
         self.ctx.iteration = 0
+        self.ctx.iteration_offset = 0
+
+    def _restore_iteration_offset(self) -> None:
+        """Restore lifetime numbering for checkpoints saved with a per-budget counter."""
+        if 'iteration_offset' not in self.ctx:
+            completed = len(self.ctx.get('children', []))
+            self.ctx.iteration_offset = max(0, completed - self.ctx.iteration)
+            self.ctx.iteration += self.ctx.iteration_offset
 
     def should_run_process(self) -> bool:
         """Return whether a new process should be run.
@@ -227,6 +235,7 @@ class BaseRestartWorkChain(WorkChain):
 
     def run_process(self) -> ToContext:
         """Run the next process, taking the input dictionary from the context at `self.ctx.inputs`."""
+        self._restore_iteration_offset()
         self.ctx.iteration += 1
 
         try:
@@ -279,7 +288,8 @@ class BaseRestartWorkChain(WorkChain):
         and it will move on to the next step that directly follows the `while` conditional, if there is one defined in
         the outline.
         """
-        node = self.ctx.children[self.ctx.iteration - 1]
+        self._restore_iteration_offset()
+        node = self.ctx.children[-1]
 
         if node.is_excepted:
             return self.exit_codes.ERROR_SUB_PROCESS_EXCEPTED
@@ -384,7 +394,7 @@ class BaseRestartWorkChain(WorkChain):
             pause_process = False
 
             # Check if the global max iterations have been reached
-            if self.ctx.iteration >= self.inputs.max_iterations.value:
+            if self.ctx.iteration - self.ctx.iteration_offset >= self.inputs.max_iterations.value:
                 self.report(f'Reached the maximum number of global iterations ({self.inputs.max_iterations.value}).')
                 if not pause_on_max_iterations:
                     self.report(f'Aborting! Last ran: {self.ctx.process_name}<{node.pk}>')
@@ -405,11 +415,11 @@ class BaseRestartWorkChain(WorkChain):
 
             if last_report.exit_code.status == 0 and pause_process:
                 self.report(
-                    'Resetting the iteration counter(s) and pausing for inspection. You can resume execution using '
+                    'Renewing the iteration budget and pausing for inspection. You can resume execution using '
                     f'`verdi process play {self.node.pk}`, or kill the work chain using '
                     f'`verdi process kill {self.node.pk}`.'
                 )
-                self.ctx.iteration = 0
+                self.ctx.iteration_offset = self.ctx.iteration
                 self.pause(f"Paused for user inspection, see: 'verdi process report {self.node.pk}'")
                 return None
 
@@ -431,7 +441,7 @@ class BaseRestartWorkChain(WorkChain):
 
     def results(self) -> ExitCode | None:
         """Attach the outputs specified in the output specification from the last completed process."""
-        node = self.ctx.children[self.ctx.iteration - 1]
+        node = self.ctx.children[-1]
 
         self.report(f'work chain completed after {self.ctx.iteration} iterations')
         self._attach_outputs(node)
