@@ -230,12 +230,41 @@ def test_global_max_iterations(generate_work_chain, generate_calculation_node, m
     result = process.inspect_process()
 
     if pause_on_max_iterations:
-        assert process.ctx.iteration == 0  # Counter should be reset
+        assert process.ctx.iteration == process.ctx.iteration_offset == max_iterations
         assert result is None  # No exit code
         assert process.paused
     else:
         assert process.ctx.iteration == max_iterations
         assert result == engine.BaseRestartWorkChain.exit_codes.ERROR_MAXIMUM_ITERATIONS_EXCEEDED
+
+
+@pytest.mark.parametrize('legacy_checkpoint', (False, True))
+def test_latest_child_after_pause_and_play(
+    generate_work_chain, generate_calculation_node, monkeypatch, legacy_checkpoint
+):
+    process = generate_work_chain(SomeWorkChain, {'pause_on_max_iterations': True, 'max_iterations': 1})
+    process.setup()
+    expired = generate_calculation_node(exit_status=1)
+    finished = generate_calculation_node(exit_status=0)
+    process.ctx.iteration = 1
+    process.ctx.children = [expired]
+    assert process.inspect_process() is None
+    assert process.paused
+    process.play()
+    if legacy_checkpoint:
+        del process.ctx.iteration_offset
+        process.ctx.iteration = 0
+
+    def submit(child, **inputs):
+        assert inputs['metadata']['call_link_label'] == 'iteration_02'
+        return finished
+
+    monkeypatch.setattr(process, 'submit', submit)
+    process.run_process()
+    process.ctx.children.append(finished)
+    assert process.inspect_process() is None
+    assert process.ctx.is_finished and not process.paused
+    assert process.ctx.children[process.ctx.iteration - 1] is finished
 
 
 class WorkChainWithFinishHandler(engine.BaseRestartWorkChain):
