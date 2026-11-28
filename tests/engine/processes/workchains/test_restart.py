@@ -239,7 +239,9 @@ def test_global_max_iterations(generate_work_chain, generate_calculation_node, m
 
 
 @pytest.mark.parametrize('legacy_checkpoint', (False, True))
-def test_latest_child_after_pause_and_play(generate_work_chain, generate_calculation_node, monkeypatch, legacy_checkpoint):
+def test_latest_child_after_pause_and_play(
+    generate_work_chain, generate_calculation_node, monkeypatch, legacy_checkpoint
+):
     process = generate_work_chain(SomeWorkChain, {'pause_on_max_iterations': True, 'max_iterations': 1})
     process.setup()
     expired = generate_calculation_node(exit_status=1)
